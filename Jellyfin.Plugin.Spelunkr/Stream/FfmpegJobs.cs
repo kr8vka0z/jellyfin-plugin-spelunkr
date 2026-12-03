@@ -160,11 +160,11 @@ public static class FfmpegJobs
                 // slot after a drop, as both its tracks are endless; it is a stand-in, so that is a minute at most.
                 if (originalUrl is not null)
                 {
-                    jobs.Add(gpu => new([.. Head, .. FilmDevices(p, gpu), .. Input(originalUrl), .. FilmVideo(p, gpu, 1), "-map", "0:a:0", "-af", audio, "-shortest", .. Tail(gpu)], Empty));
+                    jobs.Add(gpu => new([.. Head, .. FilmDevices(p, gpu), .. Input(originalUrl), .. FilmVideo(p, gpu, 1, $";[0:a:0]{audio}[au]"), "-map", "[au]", "-shortest", .. Tail(gpu)], Empty));
                 }
 
                 var input = Input(segment.Url);
-                jobs.Add(gpu => new([.. Head, .. FilmDevices(p, gpu), .. input, .. FilmVideo(p, gpu, 1), "-map", "0:a:0", "-af", audio, "-shortest", .. Tail(gpu)], Empty));
+                jobs.Add(gpu => new([.. Head, .. FilmDevices(p, gpu), .. input, .. FilmVideo(p, gpu, 1, $";[0:a:0]{audio}[au]"), "-map", "[au]", "-shortest", .. Tail(gpu)], Empty));
                 jobs.Add(gpu => new([.. Head, .. FilmDevices(p, gpu), .. input, "-f", "lavfi", "-i", Silence, .. FilmVideo(p, gpu, 2), "-map", "1:a", "-shortest", .. Tail(gpu)], Empty, StandIn: true));
                 break;
             }
@@ -294,9 +294,10 @@ public static class FfmpegJobs
     // The cabinet goes last among a job's inputs, so the film's, the music's and the silence's numbers never change.
     private static string[] CabinetInput(Picture p) => p.Cabinet is null ? [] : ["-framerate", Picture.Fps.ToString(CultureInfo.InvariantCulture), "-i", p.Cabinet];
 
-    private static string[] FilmVideo(Picture p, bool gpu, int cabinetInput) => p.Cabinet is null
-        ? ["-map", "0:v:0", "-vf", Film(p, gpu)]
-        : [.. CabinetInput(p), "-filter_complex", Framed(p, gpu, "[0:v]" + (gpu ? Denoised : TubeFit(p)), cabinetInput), "-map", "[v]"];
+    // Video and audio share one -filter_complex (like CardVideo does for bumps): in FFmpeg 8.0.1, separate video and
+    // audio filtergraphs reading the same demuxer deadlock when the audio graph runs afftdn + apad.
+    private static string[] FilmVideo(Picture p, bool gpu, int cabinetInput, string more = "") =>
+        [.. CabinetInput(p), "-filter_complex", (p.Cabinet is null ? "[0:v:0]" + Film(p, gpu) + "[v]" : Framed(p, gpu, "[0:v]" + (gpu ? Denoised : TubeFit(p)), cabinetInput)) + more, "-map", "[v]"];
 
     private static string[] CardVideo(Picture p, bool gpu, string card, string more = "", int cabinetInput = 2) =>
         [.. CabinetInput(p), "-filter_complex", (p.Cabinet is null ? card + Upload(gpu) + "[v]" : Framed(p, gpu, card, cabinetInput)) + more];

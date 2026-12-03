@@ -97,7 +97,7 @@ public class StreamPlanTests
 
         var job = FfmpegJobs.For(ad, Gumshoe, 0, 60_000, 0)[0];
 
-        Assert.Contains("volume=-0.8dB", Arg(job.Args, "-af"), StringComparison.Ordinal);
+        Assert.Contains("volume=-0.8dB", Arg(job.Args, "-filter_complex"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -107,19 +107,19 @@ public class StreamPlanTests
         var ad = new Segment { Kind = "ad", Url = "https://archive.org/download/t/t.mp4", GainDb = -2 };
         var upNext = new Segment { Kind = "up-next", LengthMs = 10_000, Next = "Y", Sting = new BumpAudio("s.mp3", "https://audio.example/s.mp3", 1) };
 
-        var showAf = Arg(FfmpegJobs.For(show, Gumshoe, 0, 5_000, 0)[0].Args, "-af");
-        Assert.Contains("highpass=f=60,lowpass=f=12000,afftdn=", showAf, StringComparison.Ordinal);
+        var showFilter = Arg(FfmpegJobs.For(show, Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex");
+        Assert.Contains("highpass=f=60,lowpass=f=12000,afftdn=", showFilter, StringComparison.Ordinal);
         // Resample runs first (keeps lowpass below Nyquist on low-rate files); padding and 1024-sample re-chunking run last.
-        Assert.True(showAf.IndexOf("aresample=48000", StringComparison.Ordinal) < showAf.IndexOf("highpass=", StringComparison.Ordinal));
-        Assert.True(showAf.IndexOf("afftdn=", StringComparison.Ordinal) < showAf.IndexOf("apad=", StringComparison.Ordinal));
-        Assert.True(showAf.IndexOf("apad=", StringComparison.Ordinal) < showAf.IndexOf("asetnsamples=n=1024:p=1", StringComparison.Ordinal));
+        Assert.True(showFilter.IndexOf("aresample=48000", StringComparison.Ordinal) < showFilter.IndexOf("highpass=", StringComparison.Ordinal));
+        Assert.True(showFilter.IndexOf("afftdn=", StringComparison.Ordinal) < showFilter.IndexOf("apad=", StringComparison.Ordinal));
+        Assert.True(showFilter.IndexOf("apad=", StringComparison.Ordinal) < showFilter.IndexOf("asetnsamples=n=1024:p=1", StringComparison.Ordinal));
 
-        var adAf = Arg(FfmpegJobs.For(ad, Gumshoe, 0, 5_000, 0)[0].Args, "-af");
-        Assert.True(adAf.IndexOf("afftdn=", StringComparison.Ordinal) < adAf.IndexOf("volume=-2dB", StringComparison.Ordinal));
+        var adFilter = Arg(FfmpegJobs.For(ad, Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex");
+        Assert.True(adFilter.IndexOf("afftdn=", StringComparison.Ordinal) < adFilter.IndexOf("volume=-2dB", StringComparison.Ordinal));
 
-        var rawAf = Arg(FfmpegJobs.For(show, Gumshoe, 0, 5_000, 0, picture: Picture.Cpu with { DenoiseAudio = false })[0].Args, "-af");
-        Assert.DoesNotContain("afftdn", rawAf, StringComparison.Ordinal);
-        Assert.DoesNotContain("lowpass", rawAf, StringComparison.Ordinal);
+        var rawFilter = Arg(FfmpegJobs.For(show, Gumshoe, 0, 5_000, 0, picture: Picture.Cpu with { DenoiseAudio = false })[0].Args, "-filter_complex");
+        Assert.DoesNotContain("afftdn", rawFilter, StringComparison.Ordinal);
+        Assert.DoesNotContain("lowpass", rawFilter, StringComparison.Ordinal);
 
         Assert.DoesNotContain("afftdn", Arg(FfmpegJobs.For(OpenBump(), Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex"), StringComparison.Ordinal);
         Assert.DoesNotContain("afftdn", Arg(FfmpegJobs.For(upNext, Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex"), StringComparison.Ordinal);
