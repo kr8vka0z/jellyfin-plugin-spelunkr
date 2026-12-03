@@ -102,7 +102,11 @@ public static class FfmpegJobs
     /// </remarks>
     internal const int ShortfallPadS = 10;
     private static readonly string PadVideo = string.Create(CultureInfo.InvariantCulture, $",tpad=stop_mode=clone:stop_duration={ShortfallPadS}");
-    private static readonly string PadAudio = string.Create(CultureInfo.InvariantCulture, $",apad=pad_dur={ShortfallPadS}");
+
+    // asetnsamples=n=1024:p=1 chunks the stream to AAC's 1024-sample frame size (p=1 rounds only the trailing silence
+    // apad already added): afftdn outputs 600-sample frames at 48 kHz, and frames smaller than the encoder's frame size
+    // deadlock -shortest's sync_queue in FFmpeg 7.0 through 8.0.3 (FFmpeg #25878).
+    private static readonly string PadAudio = string.Create(CultureInfo.InvariantCulture, $",apad=pad_dur={ShortfallPadS},asetnsamples=n=1024:p=1");
     private static readonly string Audio = string.Create(CultureInfo.InvariantCulture, $"aresample={Picture.AudioRate},aformat=channel_layouts=stereo");
 
     // Gentle cleanup for old VHS and optical soundtracks (shows and ads only; bump music is clean).

@@ -130,7 +130,8 @@ continuous TV stream.
 - **Audio hiss reduction.** Archive.org VHS captures and optical film soundtracks often carry heavy background hiss
   and CRT scan whine. When "Reduce background hiss" is on (the default, read once when a stream opens), show and ad
   jobs run a lightweight CPU filter (`highpass=f=60,lowpass=f=12000,afftdn=nr=12:nf=-40:gs=5`) after resampling
-  to 48 kHz and before ad volume trim and silence padding; bump and up-next music is left untouched.
+  to 48 kHz and before ad volume trim and silence padding (re-chunked to 1024-sample AAC frames with `asetnsamples`
+  so `afftdn`'s 600-sample frames don't deadlock `-shortest` on FFmpeg 7.0–8.0.3); bump and up-next music is left untouched.
 - **Live TV landing is a per-account preference.** Jellyfin has no server-wide default screen for Live TV; the web
   client stores each person's choice in their display preferences (id `usersettings`, client `emby`, which the server
   keys by `"usersettings".GetMD5()`). The plugin only adds the key where it is missing, because Jellyfin replaces the

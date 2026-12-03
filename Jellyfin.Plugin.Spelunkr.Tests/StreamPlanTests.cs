@@ -109,9 +109,10 @@ public class StreamPlanTests
 
         var showAf = Arg(FfmpegJobs.For(show, Gumshoe, 0, 5_000, 0)[0].Args, "-af");
         Assert.Contains("highpass=f=60,lowpass=f=12000,afftdn=", showAf, StringComparison.Ordinal);
-        // Resample runs first (keeps lowpass below Nyquist on low-rate files); padding runs last (doesn't skew noise tracking).
+        // Resample runs first (keeps lowpass below Nyquist on low-rate files); padding and 1024-sample re-chunking run last.
         Assert.True(showAf.IndexOf("aresample=48000", StringComparison.Ordinal) < showAf.IndexOf("highpass=", StringComparison.Ordinal));
         Assert.True(showAf.IndexOf("afftdn=", StringComparison.Ordinal) < showAf.IndexOf("apad=", StringComparison.Ordinal));
+        Assert.True(showAf.IndexOf("apad=", StringComparison.Ordinal) < showAf.IndexOf("asetnsamples=n=1024:p=1", StringComparison.Ordinal));
 
         var adAf = Arg(FfmpegJobs.For(ad, Gumshoe, 0, 5_000, 0)[0].Args, "-af");
         Assert.True(adAf.IndexOf("afftdn=", StringComparison.Ordinal) < adAf.IndexOf("volume=-2dB", StringComparison.Ordinal));
