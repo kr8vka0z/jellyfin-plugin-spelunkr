@@ -12,6 +12,9 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets a value indicating whether newly opened streams play inside the TV cabinet.</summary>
     public bool ShowCabinet { get; set; } = true;
 
+    /// <summary>Gets or sets a value indicating whether newly opened streams filter tape and optical-track hiss from shows and ads.</summary>
+    public bool ReduceAudioNoise { get; set; } = true;
+
     /// <summary>Gets or sets a value indicating whether accounts with no Live TV default screen are set to open on the guide.</summary>
     public bool OpenLiveTvOnGuide { get; set; } = true;
 }

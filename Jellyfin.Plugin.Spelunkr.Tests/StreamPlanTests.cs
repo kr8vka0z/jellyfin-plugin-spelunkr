@@ -101,6 +101,30 @@ public class StreamPlanTests
     }
 
     [Fact]
+    public void Shows_and_ads_reduce_audio_hiss_unless_switched_off_and_leave_bump_music_alone()
+    {
+        var show = new Segment { Kind = "show", Url = "https://archive.org/download/x/x.mp4", Title = "X" };
+        var ad = new Segment { Kind = "ad", Url = "https://archive.org/download/t/t.mp4", GainDb = -2 };
+        var upNext = new Segment { Kind = "up-next", LengthMs = 10_000, Next = "Y", Sting = new BumpAudio("s.mp3", "https://audio.example/s.mp3", 1) };
+
+        var showAf = Arg(FfmpegJobs.For(show, Gumshoe, 0, 5_000, 0)[0].Args, "-af");
+        Assert.Contains("highpass=f=60,lowpass=f=12000,afftdn=", showAf, StringComparison.Ordinal);
+        // Resample runs first (keeps lowpass below Nyquist on low-rate files); padding runs last (doesn't skew noise tracking).
+        Assert.True(showAf.IndexOf("aresample=48000", StringComparison.Ordinal) < showAf.IndexOf("highpass=", StringComparison.Ordinal));
+        Assert.True(showAf.IndexOf("afftdn=", StringComparison.Ordinal) < showAf.IndexOf("apad=", StringComparison.Ordinal));
+
+        var adAf = Arg(FfmpegJobs.For(ad, Gumshoe, 0, 5_000, 0)[0].Args, "-af");
+        Assert.True(adAf.IndexOf("afftdn=", StringComparison.Ordinal) < adAf.IndexOf("volume=-2dB", StringComparison.Ordinal));
+
+        var rawAf = Arg(FfmpegJobs.For(show, Gumshoe, 0, 5_000, 0, picture: Picture.Cpu with { DenoiseAudio = false })[0].Args, "-af");
+        Assert.DoesNotContain("afftdn", rawAf, StringComparison.Ordinal);
+        Assert.DoesNotContain("lowpass", rawAf, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("afftdn", Arg(FfmpegJobs.For(OpenBump(), Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex"), StringComparison.Ordinal);
+        Assert.DoesNotContain("afftdn", Arg(FfmpegJobs.For(upNext, Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Every_kind_falls_back_to_a_title_slate_so_the_stream_never_stops()
     {
         var show = new Segment { Kind = "show", Url = "https://archive.org/download/x/x.mp4", Title = "D.O.A." };

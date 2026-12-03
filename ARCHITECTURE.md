@@ -43,8 +43,8 @@ continuous TV stream.
   says, `StoredFile` writes the content-named files (cabinets, logos, clips) through a temp file and a move.
 - **Live TV landing** (`LiveTvLanding.cs`): on startup, and when an account is created, gives every account with
   no Live TV default screen the Guide (jellyfin-web's `landing-livetv` preference). An existing value is never changed.
-- **Settings** (`Plugin.cs`, `configPage.html`): two switches on Jellyfin's plugin page, "Show the TV cabinet" and
-  "Open Live TV on the guide".
+- **Settings** (`Plugin.cs`, `configPage.html`): three switches on Jellyfin's plugin page, "Show the TV cabinet",
+  "Reduce background hiss" and "Open Live TV on the guide".
 
 ## Data flow
 
@@ -127,6 +127,10 @@ continuous TV stream.
   so a GPU failure costs sharpness, not the film. Other kinds of hardware acceleration (NVENC, QSV...) use the CPU
   path at 720p. The media source declares the stream's real size and codec with probing off: Jellyfin caches a
   probed live stream's details per channel and never refreshes them, so a probed channel kept saying 720p.
+- **Audio hiss reduction.** Archive.org VHS captures and optical film soundtracks often carry heavy background hiss
+  and CRT scan whine. When "Reduce background hiss" is on (the default, read once when a stream opens), show and ad
+  jobs run a lightweight CPU filter (`highpass=f=60,lowpass=f=12000,afftdn=nr=12:nf=-40:gs=5`) after resampling
+  to 48 kHz and before ad volume trim and silence padding; bump and up-next music is left untouched.
 - **Live TV landing is a per-account preference.** Jellyfin has no server-wide default screen for Live TV; the web
   client stores each person's choice in their display preferences (id `usersettings`, client `emby`, which the server
   keys by `"usersettings".GetMD5()`). The plugin only adds the key where it is missing, because Jellyfin replaces the

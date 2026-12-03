@@ -95,8 +95,8 @@ public sealed class SpelunkrTunerHost : ITunerHost
             ?? throw new FileNotFoundException($"Spelunkr channel {id} is not offered");
         var tuner = Registration.FindTuner(_config) ?? throw new FileNotFoundException("Spelunkr tuner is not set up");
 
-        // Chosen here and kept for the stream's life, so a settings change never alters a running picture.
-        var picture = CurrentPicture(_logger);
+        // Chosen here and kept for the stream's life, so a settings change never alters a running stream.
+        var picture = CurrentPicture(_logger) with { DenoiseAudio = Plugin.Instance?.Configuration.ReduceAudioNoise ?? true };
         if (Plugin.Instance?.Configuration.ShowCabinet ?? true)
         {
             picture = picture with { Cabinet = await CabinetArt.ForChannelAsync(_mediaEncoder.EncoderPath, CabinetsDir(_config), picture.Height, channel, _logger, cancellationToken).ConfigureAwait(false) };

@@ -33,7 +33,8 @@ public sealed record FfmpegJob(IReadOnlyList<string> Args, IReadOnlyDictionary<s
 /// <param name="VaapiDevice">The GPU's device path from Jellyfin's settings; null for a CPU stream.</param>
 /// <param name="Cabinet">The channel's TV cabinet image at this size (see <see cref="CabinetArt"/>); null for a plain full-frame picture.</param>
 /// <param name="Window">What the cabinet's now-playing window says for this segment; null leaves it empty. Ignored without a cabinet.</param>
-public sealed record Picture(int Width, int Height, int MaxRateK, string? VaapiDevice, string? Cabinet = null, NowPlaying? Window = null)
+/// <param name="DenoiseAudio">Whether to gently filter background tape and optical-track hiss from shows and ads.</param>
+public sealed record Picture(int Width, int Height, int MaxRateK, string? VaapiDevice, string? Cabinet = null, NowPlaying? Window = null, bool DenoiseAudio = true)
 {
     // The now-playing window (left, top, width, height) at 1080p, scaled with the picture. Must match the art
     // (tools/cabinet/render.ts). Drawn from the same numbers on the GPU and its CPU twin, so a fallback can't move it.
@@ -103,6 +104,13 @@ public static class FfmpegJobs
     private static readonly string PadVideo = string.Create(CultureInfo.InvariantCulture, $",tpad=stop_mode=clone:stop_duration={ShortfallPadS}");
     private static readonly string PadAudio = string.Create(CultureInfo.InvariantCulture, $",apad=pad_dur={ShortfallPadS}");
     private static readonly string Audio = string.Create(CultureInfo.InvariantCulture, $"aresample={Picture.AudioRate},aformat=channel_layouts=stereo");
+
+    // Gentle cleanup for old VHS and optical soundtracks (shows and ads only; bump music is clean).
+    // Runs after resampling to 48 kHz so lowpass stays well below Nyquist on low-rate sources, and before ad volume
+    // and trailing silence padding. highpass/lowpass trim 60 Hz hum and 15.7 kHz CRT scan whine; afftdn uses a fixed
+    // -40 dB floor (adaptive tn=1 tracks down to -80 dB on AAC's leading priming silence and stops reducing hiss)
+    // with gs=5 gain smoothing to keep voices natural.
+    private const string AudioDenoise = "highpass=f=60,lowpass=f=12000,afftdn=nr=12:nf=-40:gs=5";
     private static readonly string Silence = string.Create(CultureInfo.InvariantCulture, $"anullsrc=r={Picture.AudioRate}:cl=stereo");
 
     /// <summary>
@@ -136,7 +144,10 @@ public static class FfmpegJobs
         {
             case "show" or "ad" when segment.Url is not null:
             {
-                var audio = Audio + (segment.GainDb != 0 ? string.Create(CultureInfo.InvariantCulture, $",volume={segment.GainDb}dB") : string.Empty) + PadAudio;
+                var audio = Audio
+                    + (p.DenoiseAudio ? "," + AudioDenoise : string.Empty)
+                    + (segment.GainDb != 0 ? string.Create(CultureInfo.InvariantCulture, $",volume={segment.GainDb}dB") : string.Empty)
+                    + PadAudio;
                 List<string> Input(string url) => [.. Net(), "-ss", Seconds(segment.InMs + offsetMs), "-i", url];
                 // -shortest ends a job with its first track to end, so a source that stops ends the job (after the
                 // pad) and the job reports short. Without it the picture alone could fill the slot: the silence of
