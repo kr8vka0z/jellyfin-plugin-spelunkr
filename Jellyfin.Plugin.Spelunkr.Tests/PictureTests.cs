@@ -96,7 +96,7 @@ public partial class PictureTests
         var film = FfmpegJobs.For(show, Look, 0, 5_000, 0, null, Picture.Gpu(Device))[0];
         var slate = FfmpegJobs.For(new Segment { Kind = "unknown", Title = "Z" }, Look, 0, 5_000, 0, null, Picture.Gpu(Device))[0];
 
-        Assert.Contains("libplacebo=", Arg(film.Args, "-vf"), StringComparison.Ordinal);
+        Assert.Contains("libplacebo=", Arg(film.Args, "-filter_complex"), StringComparison.Ordinal);
         Assert.DoesNotContain(slate.Args, a => a.Contains("libplacebo", StringComparison.Ordinal));
         Assert.Contains("fontsize=72", Arg(slate.Args, "-filter_complex"), StringComparison.Ordinal); // 48 px at 720p, scaled
     }

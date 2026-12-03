@@ -2,6 +2,7 @@
 // argument text, which can't show what ffmpeg does with it. Skipped when no ffmpeg is installed.
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using Jellyfin.Plugin.Spelunkr.Schedule;
 using Jellyfin.Plugin.Spelunkr.Stream;
@@ -42,6 +43,46 @@ public class RealFfmpegTests
         // All of the film and at most the short pad after it, so the player can carry on from there.
         Assert.InRange(emitted, 2_500, 3_000 + (FfmpegJobs.ShortfallPadS * 1000) + 1_000);
         Assert.True(output.Length > 0);
+    }
+
+    [Fact]
+    public async Task Audio_noise_reduction_lowers_steady_hiss_on_a_real_stream()
+    {
+        Assert.SkipWhen(Ffmpeg is null, "ffmpeg is not installed");
+        using var dir = new TempDir();
+        // Steady broadband hiss (~-30 dB), like a noisy VHS capture.
+        var film = Path.Combine(dir.Path, "hiss.mp4");
+        Assert.Equal(0, await Run("-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=320x240:r=25:d=3", "-f", "lavfi", "-i", "anoisesrc=a=0.05:r=48000:d=3", "-c:v", "libx264", "-c:a", "aac", "-movflags", "+faststart", film));
+        using var server = new LoopbackFile(await File.ReadAllBytesAsync(film, TestContext.Current.CancellationToken));
+        var show = new Segment { Kind = "show", Url = server.Url, Title = "X" };
+
+        async Task<double> MeasureRmsDb(bool denoise)
+        {
+            var job = FfmpegJobs.For(show, Look, 0, 3_000, 0, picture: Picture.Cpu with { DenoiseAudio = denoise })[0];
+            var ts = Path.Combine(dir.Path, denoise ? "clean.ts" : "raw.ts");
+            await using (var output = File.Create(ts))
+            {
+                var emitted = await FfmpegProcess.RunAsync(Ffmpeg!, job, dir.Path, output, () => { }, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), NullLogger.Instance, CancellationToken.None);
+                Assert.True(emitted >= 2_500, $"expected at least 2500 ms, got {emitted}");
+            }
+
+            var pcm = Path.Combine(dir.Path, denoise ? "clean.pcm" : "raw.pcm");
+            Assert.Equal(0, await Run("-hide_banner", "-loglevel", "error", "-i", ts, "-vn", "-f", "f32le", pcm));
+            var samples = MemoryMarshal.Cast<byte, float>(await File.ReadAllBytesAsync(pcm, TestContext.Current.CancellationToken));
+            Assert.NotEmpty(samples.ToArray());
+            double sumSq = 0;
+            foreach (var s in samples)
+            {
+                sumSq += (double)s * s;
+            }
+
+            return 20 * Math.Log10(Math.Sqrt(sumSq / samples.Length));
+        }
+
+        var rawDb = await MeasureRmsDb(denoise: false);
+        var cleanDb = await MeasureRmsDb(denoise: true);
+
+        Assert.True(cleanDb <= rawDb - 6, $"expected denoise to cut steady hiss by at least 6 dB (raw {rawDb:0.0} dB, clean {cleanDb:0.0} dB)");
     }
 
     private static async Task<int> Run(params string[] args) => (await FfmpegProcess.RunToExitAsync(Ffmpeg!, args, TestContext.Current.CancellationToken)).ExitCode;
