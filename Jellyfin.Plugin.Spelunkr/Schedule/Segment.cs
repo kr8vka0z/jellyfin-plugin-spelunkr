@@ -1,6 +1,22 @@
 // Segment: one stretch of a channel's schedule as described by schedule.js (a film, an ad, or a bump).
 namespace Jellyfin.Plugin.Spelunkr.Schedule;
 
+/// <summary>The <see cref="Segment.Kind"/> values schedule.js writes, so a typo fails to compile.</summary>
+public static class SegmentKind
+{
+    /// <summary>A film.</summary>
+    public const string Show = "show";
+
+    /// <summary>A vintage ad.</summary>
+    public const string Ad = "ad";
+
+    /// <summary>Text slides over music.</summary>
+    public const string Bump = "bump";
+
+    /// <summary>A card naming the next film in a block.</summary>
+    public const string UpNext = "up-next";
+}
+
 /// <summary>What plays on a channel from <see cref="StartMs"/> for <see cref="LengthMs"/> (Unix ms).</summary>
 public sealed record Segment
 {
@@ -22,7 +38,7 @@ public sealed record Segment
     /// <summary>Gets the position inside the cycle.</summary>
     public int Index { get; init; }
 
-    /// <summary>Gets "show", "ad", "bump" or "up-next" (anything else is a kind this plugin shows as a slate).</summary>
+    /// <summary>Gets one of the <see cref="SegmentKind"/> values (anything else is a kind this plugin shows as a slate).</summary>
     public string Kind { get; init; } = string.Empty;
 
     /// <summary>Gets the archive.org item id (shows), slice id (ads) or bump ids.</summary>
@@ -89,16 +105,19 @@ public sealed record BumpLayout(long LeadInMs, long TailMs, long GapMs);
 /// </summary>
 /// <param name="Src">The clip's archive.org download URL.</param>
 /// <param name="To">Where the clip is cut off, seconds; null for its whole length.</param>
-/// <param name="Look">"flash", "duotone", "zoom" or "duozoom".</param>
+/// <param name="Look">One of the six looks in <see cref="Stream.BumpClipVideo.Looks"/>.</param>
 /// <param name="WordsOver">Whether the words show while the clip moves.</param>
 /// <param name="ZoomAt">The zoom's fixed point, "X% Y%"; null for the middle.</param>
 /// <param name="First">The slide the clip starts on.</param>
 /// <param name="Motion">How many slides, from <paramref name="First"/>, the clip plays over.</param>
 /// <param name="StartMs">When the clip comes into view.</param>
 /// <param name="MotionEndMs">When the clip ends and holds its last frame.</param>
-/// <param name="EndMs">When the clip leaves (the end of the last channel slide).</param>
+/// <param name="EndMs">When the clip leaves: the end of the last channel slide, or a second later for a clip that plays on
+/// into the channel half's tail.</param>
 /// <param name="Slides">Each channel slide's timing, one per slide.</param>
-public sealed record BumpClip(string Src, double? To, string Look, bool WordsOver, string? ZoomAt, int First, int Motion, long StartMs, long MotionEndMs, long EndMs, IReadOnlyList<ClipSlide> Slides);
+/// <param name="WordsAt">Where the words sit over the clip, "centre" or "lower", as smaller white captions; null for the usual words.</param>
+/// <param name="WordsEdge">"stroke" for a black outline round the captions; null for none.</param>
+public sealed record BumpClip(string Src, double? To, string Look, bool WordsOver, string? ZoomAt, int First, int Motion, long StartMs, long MotionEndMs, long EndMs, IReadOnlyList<ClipSlide> Slides, string? WordsAt = null, string? WordsEdge = null);
 
 /// <summary>One channel slide of a clip bump.</summary>
 /// <param name="StartMs">When it shows, ms from the bump's start.</param>

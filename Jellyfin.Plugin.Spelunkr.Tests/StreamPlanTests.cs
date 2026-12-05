@@ -4,19 +4,13 @@ using System.Globalization;
 using Jellyfin.Plugin.Spelunkr.Schedule;
 using Jellyfin.Plugin.Spelunkr.Stream;
 using Xunit;
+using static Jellyfin.Plugin.Spelunkr.Tests.TestKit;
 
 namespace Jellyfin.Plugin.Spelunkr.Tests;
 
 public class StreamPlanTests
 {
     private static readonly ChannelLook Gumshoe = new("GUMSHOE", "#E8DFC8");
-
-    // An "open" bump straight from the oracle (Fixtures/timeline-1793217600000.jsonl, index 173).
-    internal static Segment OpenBump() => ScheduleEngineTests.GumshoeEngine()
-        .SegmentsBetween("gumshoe", 1_793_220_818_819, 1_793_220_818_820, "https://audio.spelunkr.tv/bumps/")[0];
-
-    private static string Arg(IReadOnlyList<string> args, string flag, int occurrence = 0) =>
-        args[args.Select((a, i) => (a, i)).Where(x => x.a == flag).ElementAt(occurrence).i + 1];
 
     [Fact]
     public void Open_bump_shows_the_channel_name_during_the_lead_in_then_each_slide_in_turn()
@@ -60,7 +54,7 @@ public class StreamPlanTests
     {
         // From the oracle (Fixtures/timeline-homeroom-1793217600000.jsonl): a 10 s card before "Friendship Begins At Home".
         var card = ScheduleEngineTests.Engine("homeroom")
-            .SegmentsBetween("homeroom", 1_793_217_695_269, 1_793_217_695_270, "https://audio.spelunkr.tv/bumps/")[0];
+            .SegmentsBetween("homeroom", 1_793_217_695_269, 1_793_217_695_270, AudioBase)[0];
         Assert.Equal("up-next", card.Kind);
 
         var job = FfmpegJobs.For(card, new ChannelLook("HOMEROOM", "#336699"), 0, card.LengthMs, 0)[0];
@@ -103,7 +97,32 @@ public class StreamPlanTests
 
         var job = FfmpegJobs.For(ad, Gumshoe, 0, 60_000, 0)[0];
 
-        Assert.Contains("volume=-0.8dB", Arg(job.Args, "-af"), StringComparison.Ordinal);
+        Assert.Contains("volume=-0.8dB", Arg(job.Args, "-filter_complex"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Shows_and_ads_reduce_audio_hiss_unless_switched_off_and_leave_bump_music_alone()
+    {
+        var show = new Segment { Kind = "show", Url = "https://archive.org/download/x/x.mp4", Title = "X" };
+        var ad = new Segment { Kind = "ad", Url = "https://archive.org/download/t/t.mp4", GainDb = -2 };
+        var upNext = new Segment { Kind = "up-next", LengthMs = 10_000, Next = "Y", Sting = new BumpAudio("s.mp3", "https://audio.example/s.mp3", 1) };
+
+        var showFilter = Arg(FfmpegJobs.For(show, Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex");
+        Assert.Contains("highpass=f=60,lowpass=f=12000,afftdn=", showFilter, StringComparison.Ordinal);
+        // Resample runs first (keeps lowpass below Nyquist on low-rate files); padding and 1024-sample re-chunking run last.
+        Assert.True(showFilter.IndexOf("aresample=48000", StringComparison.Ordinal) < showFilter.IndexOf("highpass=", StringComparison.Ordinal));
+        Assert.True(showFilter.IndexOf("afftdn=", StringComparison.Ordinal) < showFilter.IndexOf("apad=", StringComparison.Ordinal));
+        Assert.True(showFilter.IndexOf("apad=", StringComparison.Ordinal) < showFilter.IndexOf("asetnsamples=n=1024:p=1", StringComparison.Ordinal));
+
+        var adFilter = Arg(FfmpegJobs.For(ad, Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex");
+        Assert.True(adFilter.IndexOf("afftdn=", StringComparison.Ordinal) < adFilter.IndexOf("volume=-2dB", StringComparison.Ordinal));
+
+        var rawFilter = Arg(FfmpegJobs.For(show, Gumshoe, 0, 5_000, 0, picture: Picture.Cpu with { DenoiseAudio = false })[0].Args, "-filter_complex");
+        Assert.DoesNotContain("afftdn", rawFilter, StringComparison.Ordinal);
+        Assert.DoesNotContain("lowpass", rawFilter, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("afftdn", Arg(FfmpegJobs.For(OpenBump(), Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex"), StringComparison.Ordinal);
+        Assert.DoesNotContain("afftdn", Arg(FfmpegJobs.For(upNext, Gumshoe, 0, 5_000, 0)[0].Args, "-filter_complex"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -131,6 +150,22 @@ public class StreamPlanTests
         Assert.Contains("enable='gte(t,-0.500)*lt(t,2.375)'", vf, StringComparison.Ordinal);
         var musicStart = double.Parse(Arg(job.Args, "-ss"), CultureInfo.InvariantCulture);
         Assert.Equal(bump.Channel!.Audio!.StartOffsetS + 4, musicStart, 3);
+    }
+
+    [Theory]
+    [InlineData("#E8DFC8", "0xE8DFC8")]
+    [InlineData("#fff", "0x666666")] // ffmpeg reads 0xfff as another color, or not at all
+    [InlineData("#12345 ", "0x666666")] // whitespace that a hex number parse lets through
+    [InlineData("red", "0x666666")]
+    [InlineData("#E8DFC8:s=1x1", "0x666666")] // would rewrite the filter string
+    [InlineData(null, "0x666666")]
+    public void An_odd_channel_color_becomes_grey_so_the_channel_still_opens(string? color, string expected)
+    {
+        var look = new ChannelLook("X", color);
+
+        var jobs = FfmpegJobs.TuningIn(new Segment { Kind = "show", Title = "X" }, look, 4_000).Concat(FfmpegJobs.For(OpenBump(), look, 0, 5_000, 0));
+
+        Assert.All(jobs, j => Assert.Contains($"color=c={expected}:", Inputs(j.Args).First(i => i.StartsWith("color=", StringComparison.Ordinal)), StringComparison.Ordinal));
     }
 
     [Theory]

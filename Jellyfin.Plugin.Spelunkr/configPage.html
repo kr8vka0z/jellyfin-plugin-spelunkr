@@ -20,6 +20,15 @@
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
+                            <input id="ReduceAudioNoise" type="checkbox" is="emby-checkbox" />
+                            <span>Reduce background hiss</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Gently filters tape and optical-track hiss from shows and ads. Applies the next time a channel is opened with nobody watching it.
+                        </div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
                             <input id="OpenLiveTvOnGuide" type="checkbox" is="emby-checkbox" />
                             <span>Open Live TV on the guide</span>
                         </label>
@@ -42,6 +51,7 @@
                     Dashboard.showLoadingMsg();
                     ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                         document.querySelector('#ShowCabinet').checked = config.ShowCabinet;
+                        document.querySelector('#ReduceAudioNoise').checked = config.ReduceAudioNoise;
                         document.querySelector('#OpenLiveTvOnGuide').checked = config.OpenLiveTvOnGuide;
                         Dashboard.hideLoadingMsg();
                     });
@@ -51,6 +61,7 @@
                     Dashboard.showLoadingMsg();
                     ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                         config.ShowCabinet = document.querySelector('#ShowCabinet').checked;
+                        config.ReduceAudioNoise = document.querySelector('#ReduceAudioNoise').checked;
                         config.OpenLiveTvOnGuide = document.querySelector('#OpenLiveTvOnGuide').checked;
                         ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
                     });

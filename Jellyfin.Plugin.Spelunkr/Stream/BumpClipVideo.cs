@@ -1,5 +1,6 @@
 // BumpClipVideo: the ffmpeg filter chain that plays a bump's archive.org clip under its channel slides, timed and
-// styled like spelunkr.tv's bump renderer (index-DRgRcbfS.js) and its CSS (index-ZTw_ptYa.css), 2026-11-09 build.
+// styled like spelunkr.tv's bump renderer (index-DRgRcbfS.js) and its CSS (index-ZTw_ptYa.css), 2026-11-09 build. The
+// wide and widen looks and the tail of a clip that plays on follow the 2026-11-10 renderer (CSS index-DTmyWwRk5A.css).
 using System.Globalization;
 using System.Text;
 using Jellyfin.Plugin.Spelunkr.Schedule;
@@ -16,7 +17,13 @@ public static class BumpClipVideo
     private const double HitOpacity = 0.45;
     private const double HitS = 0.22;
 
-    private const double Fps = 30;
+    private const double Fps = Picture.Fps;
+
+    // A clip that plays on into the channel half's tail fades out over this long (CSS bump-clip-fade, linear).
+    private const double FadeS = 0.9;
+
+    /// <summary>Gets the looks drawn here: the engine's own list (`clipLooks`), which a test keeps in step with it.</summary>
+    public static IReadOnlyList<string> Looks { get; } = ["flash", "duotone", "zoom", "duozoom", "widen", "wide"];
 
     /// <summary>
     /// Where in the clip the picture is at <paramref name="atS"/> seconds into the bump: the engine's clip clock (`dv`),
@@ -26,7 +33,13 @@ public static class BumpClipVideo
     /// <param name="clip">The clip's plan.</param>
     /// <param name="lengthS">The clip file's length.</param>
     /// <param name="atS">Seconds from the bump's start.</param>
-    public static double ClipTimeS(BumpClip clip, double lengthS, double atS)
+    /// <param name="offsetS">
+    /// Where the fetched stretch starts in the whole clip (<see cref="ReadyClip.OffsetS"/>): the result is then a time in
+    /// that file, the same picture as the whole clip at the result plus this.
+    /// </param>
+    public static double ClipTimeS(BumpClip clip, double lengthS, double atS, double offsetS = 0) => WholeClipTimeS(clip, lengthS, atS) - offsetS;
+
+    private static double WholeClipTimeS(BumpClip clip, double lengthS, double atS)
     {
         if (!(lengthS > 0))
         {
@@ -66,39 +79,55 @@ public static class BumpClipVideo
     /// (input 0) while it is in view. Ends in a yuv420p picture ready for the cards' drawtext filters.
     /// </summary>
     /// <param name="clip">The clip's plan.</param>
-    /// <param name="lengthS">The clip file's length.</param>
+    /// <param name="file">The fetched clip.</param>
     /// <param name="offsetMs">How far into the bump the job starts.</param>
     /// <param name="width">Card width.</param>
     /// <param name="height">Card height.</param>
     /// <param name="input">The clip's input number.</param>
     /// <param name="tone">The channel color, "#RRGGBB": the duotone's tint.</param>
-    public static string Under(BumpClip clip, double lengthS, long offsetMs, int width, int height, int input, string tone)
+    public static string Under(BumpClip clip, ReadyClip file, long offsetMs, int width, int height, int input, string tone)
     {
+        var lengthS = file.LengthS;
         // Seconds from the bump's start (n) until the end, where the job's own clock is t = n - off. The clip chain runs
         // on its own clock u = n - from, starting when it first shows in this job.
         var off = offsetMs / 1000.0;
         var from = Math.Max(clip.StartMs / 1000.0, off);
-        var holdS = HoldS(clip, lengthS);
+        // Trimmed on the file's own clock: the whole clip's times less where the fetched stretch starts.
+        var holdS = HoldS(clip, lengthS) - file.OffsetS;
         var playFromS = (clip.MotionEndMs / 1000.0) - PlayS(clip, lengthS);
         // A clip shorter than its motion slides waits on its first frame; otherwise it joins at the engine's moment.
         var waitS = Math.Max(0, playFromS - from);
-        var trimFrom = Math.Clamp(waitS > 0 ? 0 : ClipTimeS(clip, lengthS, from), 0, Math.Max(0, holdS - (1 / Fps)));
+        var trimFrom = Math.Clamp(waitS > 0 ? 0 : ClipTimeS(clip, lengthS, from, file.OffsetS), 0, Math.Max(0, holdS - (1 / Fps)));
         var trimTo = Math.Max(holdS, trimFrom + (1 / Fps));
 
-        // Hold steps on the clip chain's clock, with their step numbers.
+        // Hold steps on the clip chain's clock, with their step numbers. A clip that plays on past the last slide keeps
+        // that slide's step through the tail (the site leaves data-hold-step set there).
+        var lastEndMs = clip.Slides[^1].EndMs;
         var holds = clip.Slides.Where(s => s.HoldStep >= 0)
-            .Select(s => (Step: s.HoldStep, From: (s.StartMs / 1000.0) - from, To: (s.EndMs / 1000.0) - from))
+            .Select(s => (Step: s.HoldStep, From: (s.StartMs / 1000.0) - from, To: ((s.EndMs == lastEndMs ? clip.EndMs : s.EndMs) / 1000.0) - from))
             .Where(h => h.To > 0).ToList();
 
+        // CSS object-fit: contain fits the clip inside the card on black; cover (wide always, widen on hold steps) fills
+        // the card, cropping around zoomAt (object-position).
+        var (ox, oy) = ZoomAt(clip.ZoomAt);
+        var contain = F($"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=rgb24");
+        var cover = F($"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}:(iw-ow)*{ox:0.000}:(ih-oh)*{oy:0.000},setsar=1,format=rgb24");
+        var widen = holds.Count > 0 && clip.Look == "widen";
+
         var c = new StringBuilder();
-        c.Append(F($"[{input}:v]setpts=PTS-STARTPTS,fps=30,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=rgb24"));
+        c.Append(F($"[{input}:v]setpts=PTS-STARTPTS,fps={Fps}{(widen ? string.Empty : "," + (clip.Look == "wide" ? cover : contain))}"));
         c.Append(F($",trim=start={trimFrom:0.000}:end={trimTo:0.000},setpts=PTS-STARTPTS,tpad=start_duration={waitS:0.000}:start_mode=clone:stop=-1:stop_mode=clone"));
+        if (widen)
+        {
+            // Both fits of every frame, the filled one shown on hold steps; the CSS switches between them instantly too.
+            c.Append(F($",split[wa][wb];[wa]{contain}[wfit];[wb]{cover}[wfill];[wfit][wfill]overlay=format=rgb:enable='{Any(holds)}',format=rgb24"));
+        }
+
         if (holds.Count > 0 && clip.Look is "zoom" or "duozoom")
         {
             // A step's zoom keeps the zoomAt point still (CSS transform-origin): the visible part starts at o(1 - 1/z).
-            var (ox, oy) = ZoomAt(clip.ZoomAt);
             var z = holds.Aggregate("1", (rest, h) => F($"if({Between("it", h.From, h.To)},{Zoom(h.Step):0.00},{rest})"));
-            c.Append(F($",zoompan=z='{z}':x='iw*{ox:0.000}*(1-1/zoom)':y='ih*{oy:0.000}*(1-1/zoom)':d=1:s={width}x{height}:fps=30,format=rgb24"));
+            c.Append(F($",zoompan=z='{z}':x='iw*{ox:0.000}*(1-1/zoom)':y='ih*{oy:0.000}*(1-1/zoom)':d=1:s={width}x{height}:fps={Fps},format=rgb24"));
         }
 
         if (holds.Count > 0 && clip.Look is "duotone" or "duozoom")
@@ -118,6 +147,13 @@ public static class BumpClipVideo
             }
 
             c.Append(F($",lutrgb=r=val*{Tint(16):0.0000}:g=val*{Tint(8):0.0000}:b=val*{Tint(0):0.0000}:enable='{all}'"));
+        }
+
+        if (clip.EndMs > lastEndMs)
+        {
+            // Plays on into the tail, fading to the black behind it.
+            // ponytail: a job that joins part-way through the fade starts it again from full; under a second, rarely.
+            c.Append(F($",fade=t=out:st={Math.Max(0, (lastEndMs / 1000.0) - from):0.000}:d={FadeS:0.0}:color=black"));
         }
 
         c.Append(",format=yuv420p");

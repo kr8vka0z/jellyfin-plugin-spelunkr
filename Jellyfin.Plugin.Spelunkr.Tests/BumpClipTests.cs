@@ -7,6 +7,7 @@ using Jellyfin.Plugin.Spelunkr.Stream;
 using Jint;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using static Jellyfin.Plugin.Spelunkr.Tests.TestKit;
 
 namespace Jellyfin.Plugin.Spelunkr.Tests;
 
@@ -16,11 +17,17 @@ public class BumpClipTests
     private static readonly ChannelLook Gumshoe = new("GUMSHOE", "#E8DFC8");
     private static readonly ReadyClip Clip = new("/clips/c.mp4", 12.545879);
 
+    // One engine run per look: a Segment is an immutable record, so tests can share it.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, string?, string?, string?, bool), Segment> ClipBumps = new();
+
     /// <summary>
-    /// gs-075 (StreamPlanTests.OpenBump) with a made-up clip on its first slide, the second slide under it, and the last
+    /// gs-075 (TestKit.OpenBump) with a made-up clip on its first slide, the second slide under it, and the last
     /// two as hold steps: the same manifest edit a preview build makes.
     /// </summary>
-    internal static Segment ClipBump(string look = "duozoom", string? zoomAt = null)
+    internal static Segment ClipBump(string look = "duozoom", string? zoomAt = null, string? wordsAt = null, string? wordsEdge = null, bool playOn = false)
+        => ClipBumps.GetOrAdd((look, zoomAt, wordsAt, wordsEdge, playOn), _ => BuildClipBump(look, zoomAt, wordsAt, wordsEdge, playOn));
+
+    private static Segment BuildClipBump(string look, string? zoomAt, string? wordsAt, string? wordsEdge, bool playOn)
     {
         var engine = new ScheduleEngine();
         var lineup = JsonNode.Parse(File.ReadAllText(Path.Combine(ScheduleEngineTests.FixtureDir, "lineup.json")))!;
@@ -39,6 +46,12 @@ public class BumpClipTests
                     slides[0]!["zoomAt"] = zoomAt;
                 }
 
+                (slides[0]!["wordsAt"], slides[0]!["wordsEdge"]) = (wordsAt, wordsEdge);
+                if (playOn)
+                {
+                    slides[0]!["playOn"] = true;
+                }
+
                 slides[1]!["under"] = true;
             }
 
@@ -46,10 +59,8 @@ public class BumpClipTests
             engine.AddVersion("gumshoe", manifest.ToJsonString(), platform, pointer.ToJsonString());
         }
 
-        return engine.SegmentsBetween("gumshoe", 1_793_220_818_819, 1_793_220_818_820, "https://audio.spelunkr.tv/bumps/")[0];
+        return engine.SegmentsBetween("gumshoe", 1_793_220_818_819, 1_793_220_818_820, AudioBase)[0];
     }
-
-    private static string Graph(FfmpegJob job) => job.Args[job.Args.ToList().IndexOf("-filter_complex") + 1];
 
     private static string Ms(long ms) => (ms / 1000.0).ToString("0.000", CultureInfo.InvariantCulture);
 
@@ -62,14 +73,16 @@ public class BumpClipTests
         Assert.Equal((0, 2, 3_500L, 12_560L, 19_035L), (clip.First, clip.Motion, clip.StartMs, clip.MotionEndMs, clip.EndMs));
         Assert.Equal([-1, -1, 0, 1], clip.Slides.Select(s => s.HoldStep));
         Assert.Equal([true, true, false, false], clip.Slides.Select(s => s.Hidden));
-        Assert.Null(StreamPlanTests.OpenBump().Clip);
+        Assert.Null(OpenBump().Clip);
     }
 
     [Theory]
     [InlineData(12.545879, null)] // longer than the motion slides: joins part-way, ends with them
     [InlineData(4.0, null)] // shorter: waits on its first frame, then ends with them
     [InlineData(12.545879, 6.0)] // cut off at clipTo
-    public void Clip_clock_matches_the_engine(double lengthS, double? to)
+    [InlineData(844.03, 843.03, 831.97)] // a fetched stretch of a long episode, cut off at clipTo
+    [InlineData(600.0, null, 588.94)] // a fetched stretch running to the episode's end
+    public void Clip_clock_matches_the_engine(double lengthS, double? to, double offsetS = 0)
     {
         var clip = ClipBump().Clip! with { To = to };
         var js = new Engine();
@@ -85,7 +98,8 @@ public class BumpClipTests
         for (var n = 0.0; n < 20.5; n += 0.1)
         {
             var engine = js.Invoke(at, clip.StartMs / 1000.0, clip.MotionEndMs / 1000.0, clip.EndMs / 1000.0, lengthS, n, to is null ? Jint.Native.JsValue.Null : to.Value).AsNumber();
-            Assert.Equal(engine, BumpClipVideo.ClipTimeS(clip, lengthS, n), 6);
+            // In a stretch the same picture is that far earlier in the file.
+            Assert.Equal(engine - offsetS, BumpClipVideo.ClipTimeS(clip, lengthS, n, offsetS), 6);
         }
     }
 
@@ -97,7 +111,7 @@ public class BumpClipTests
     {
         var bump = ClipBump();
 
-        var graph = Graph(FfmpegJobs.For(bump, Gumshoe, offsetMs, bump.LengthMs - offsetMs, 0, clip: Clip)[0]);
+        var graph = Filter(FfmpegJobs.For(bump, Gumshoe, offsetMs, bump.LengthMs - offsetMs, 0, clip: Clip)[0]);
 
         Assert.Contains(trim, graph, StringComparison.Ordinal);
         Assert.Contains(wait, graph, StringComparison.Ordinal);
@@ -106,12 +120,33 @@ public class BumpClipTests
         Assert.Contains($"overlay=eof_action=pass:enable='gte(t,{Ms(Math.Max(3_500, offsetMs) - offsetMs)})*lt(t,{Ms(19_035 - offsetMs)})'", graph, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8_000)]
+    [InlineData(14_000)]
+    public void A_fetched_stretch_is_trimmed_at_the_same_moments_of_the_clip_as_the_whole_file(long offsetMs)
+    {
+        var bump = ClipBump();
+        var stretch = Clip with { OffsetS = 1.5 };
+        (double From, double To) Trim(ReadyClip clip)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(Filter(FfmpegJobs.For(bump, Gumshoe, offsetMs, bump.LengthMs - offsetMs, 0, clip: clip)[0]), @"trim=start=([\d.]+):end=([\d.]+)");
+            return (double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture));
+        }
+
+        var (wholeFrom, wholeTo) = Trim(Clip);
+        var (from, to) = Trim(stretch);
+
+        Assert.Equal(wholeFrom - 1.5, from, 3);
+        Assert.Equal(wholeTo - 1.5, to, 3);
+    }
+
     [Fact]
     public void A_clip_shorter_than_its_motion_slides_waits_on_its_first_frame()
     {
         var bump = ClipBump();
 
-        var graph = Graph(FfmpegJobs.For(bump, Gumshoe, 0, bump.LengthMs, 0, clip: Clip with { LengthS = 4 })[0]);
+        var graph = Filter(FfmpegJobs.For(bump, Gumshoe, 0, bump.LengthMs, 0, clip: Clip with { LengthS = 4 })[0]);
 
         // 9.06 s of motion, a 4 s clip: frame 0 for 5.06 s, then 0-3.95 s of it, ending as the motion slides do.
         Assert.Contains("trim=start=0.000:end=3.950", graph, StringComparison.Ordinal);
@@ -128,7 +163,7 @@ public class BumpClipTests
         var bump = ClipBump(look);
 
         var job = FfmpegJobs.For(bump, Gumshoe, 0, bump.LengthMs, 0, clip: Clip)[0];
-        var graph = Graph(job);
+        var graph = Filter(job);
 
         Assert.Equal(zooms, graph.Contains("zoompan", StringComparison.Ordinal));
         Assert.Equal(duotone, graph.Contains("colorchannelmixer", StringComparison.Ordinal));
@@ -160,17 +195,83 @@ public class BumpClipTests
     {
         var bump = ClipBump("zoom", "20% 75%");
 
-        var graph = Graph(FfmpegJobs.For(bump, Gumshoe, 0, bump.LengthMs, 0, clip: Clip)[0]);
+        var graph = Filter(FfmpegJobs.For(bump, Gumshoe, 0, bump.LengthMs, 0, clip: Clip)[0]);
 
         Assert.Contains(":x='iw*0.200*(1-1/zoom)':y='ih*0.750*(1-1/zoom)':", graph, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Every_look_the_engine_accepts_is_drawn()
+    {
+        // The engine quietly turns a look it doesn't know into "flash", so a new look on the site would otherwise play
+        // here as something else without anything failing.
+        var js = new Engine();
+        using (var engineJs = typeof(ScheduleEngine).Assembly.GetManifestResourceStream("engine.js")!)
+        using (var reader = new StreamReader(engineJs))
+        {
+            js.Modules.Add("./engine.js", reader.ReadToEnd());
+        }
+
+        js.Modules.Add("looks", "import { clipLooks } from './engine.js'; export const all = JSON.stringify(clipLooks);");
+        var engineLooks = System.Text.Json.JsonSerializer.Deserialize<string[]>(js.Modules.Import("looks").Get("all").AsString())!;
+
+        Assert.Contains("flash", engineLooks); // the export names the looks list, not a neighbour
+        Assert.Subset(BumpClipVideo.Looks.ToHashSet(), engineLooks.ToHashSet());
+    }
+
     [Theory]
-    [InlineData("cpu")]
-    [InlineData("gpu")]
+    [InlineData("wide", false)] // filled from the start
+    [InlineData("widen", true)] // fitted while it moves, filled on the hold steps
+    public void Wide_fills_the_card_around_zoomAt_and_widen_only_on_hold_steps(string look, bool onHoldSteps)
+    {
+        var bump = ClipBump(look, "50% 30%");
+
+        var graph = Filter(FfmpegJobs.For(bump, Gumshoe, 0, bump.LengthMs, 0, clip: Clip)[0]);
+
+        // CSS object-fit: cover with object-position 50% 30%.
+        var filled = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720:(iw-ow)*0.500:(ih-oh)*0.300,setsar=1,format=rgb24";
+        Assert.Contains(filled, graph, StringComparison.Ordinal);
+        Assert.Equal(!onHoldSteps, graph.StartsWith($"[2:v]setpts=PTS-STARTPTS,fps=30,{filled},trim=", StringComparison.Ordinal));
+        Assert.Equal(onHoldSteps, graph.Contains("[wfit][wfill]overlay=format=rgb:enable='gte(t,9.060)*lt(t,13.035)+gte(t,13.035)*lt(t,15.535)'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_clip_that_plays_on_runs_into_the_tail_and_fades_out_like_the_site()
+    {
+        var bump = ClipBump("zoom", playOn: true);
+        var clip = bump.Clip!;
+
+        var graph = Filter(FfmpegJobs.For(bump, Gumshoe, 0, bump.LengthMs, 0, clip: Clip)[0]);
+
+        // The site's span ends at its gap start: the last slide's end (19.035 s) plus the 1 s channel-black tail. The clip
+        // keeps moving to there, so its clock runs a second later than a clip that stops with the slides.
+        Assert.Equal((20_035L, 20_035L), (clip.MotionEndMs, clip.EndMs));
+        Assert.Contains("fade=t=out:st=15.535:d=0.9:color=black", graph, StringComparison.Ordinal);
+        Assert.Contains("overlay=eof_action=pass:enable='gte(t,3.500)*lt(t,20.035)'", graph, StringComparison.Ordinal);
+        Assert.Contains("if(gte(it,13.035)*lt(it,16.535),1.55,", graph, StringComparison.Ordinal); // last step held through the tail
+        Assert.DoesNotContain("fade=", Filter(FfmpegJobs.For(ClipBump("zoom"), Gumshoe, 0, bump.LengthMs, 0, clip: Clip)[0]), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("centre", null, "fontcolor=0xFFFFFF:fontsize=30:line_spacing=8:text_align=C:x=(w-tw)/2:y=(h-th)/2:")]
+    [InlineData("lower", null, "fontcolor=0xFFFFFF:fontsize=30:line_spacing=8:text_align=C:x=(w-tw)/2:y=h-th-94:")]
+    [InlineData("centre", "stroke", "fontcolor=0xFFFFFF:borderw=3:bordercolor=0x000000:fontsize=30:")]
+    [InlineData(null, "stroke", "fontcolor=0xE8DFC8:fontsize=48:")] // the engine drops an edge without a position
+    public void Words_over_the_clip_take_the_sites_caption_position_and_edge(string? wordsAt, string? wordsEdge, string drawn)
+    {
+        var bump = ClipBump("wide", wordsAt: wordsAt, wordsEdge: wordsEdge);
+
+        var graph = Filter(FfmpegJobs.For(bump, Gumshoe, 0, bump.LengthMs, 0, clip: Clip)[0]);
+
+        Assert.Contains(drawn, graph, StringComparison.Ordinal);
+        Assert.Contains("fontcolor=0x1A1A1A:fontsize=48:line_spacing=14:text_align=C:x=(w-tw)/2:y=(h-th)/2:", graph, StringComparison.Ordinal); // the lead-in name card is unchanged
+    }
+
+    [Theory]
+    [MemberData(nameof(Modes), MemberType = typeof(TestKit))]
     public void Without_a_ready_clip_the_break_is_exactly_todays_and_a_clip_job_only_goes_in_front(string mode)
     {
-        var picture = mode == "gpu" ? Picture.Gpu("/test/render-node") : Picture.Cpu;
+        var picture = PictureFor(mode);
         var bump = ClipBump();
         var plain = bump with { Clip = null };
         string Args(IEnumerable<FfmpegJob> jobs) => string.Join('\n', jobs.Select(j => string.Join(' ', j.Args)));
@@ -200,7 +301,7 @@ public class BumpClipTests
         Assert.Equal(bump.LengthMs, emitted);
         Assert.Contains(Clip.Path, ran[0].Args);
         Assert.DoesNotContain(Clip.Path, ran[1].Args);
-        Assert.Equal(Graph(FfmpegJobs.For(bump with { Clip = null }, Gumshoe, 6_000, bump.LengthMs - 6_000, 6)[0]), Graph(ran[1]));
+        Assert.Equal(Filter(FfmpegJobs.For(bump with { Clip = null }, Gumshoe, 6_000, bump.LengthMs - 6_000, 6)[0]), Filter(ran[1]));
     }
 
     [Fact]
@@ -209,43 +310,66 @@ public class BumpClipTests
         var dir = Path.Combine(Path.GetTempPath(), "spelunkr-clip-test-" + Guid.NewGuid().ToString("N"));
         var time = new ManualTime();
         var fail = true;
-        var downloads = 0;
+        var cuts = new List<ClipStretch>();
         var clips = new BumpClips(
-            async (url, to, ct) =>
+            async (stretch, to, ct) =>
             {
-                downloads++;
+                cuts.Add(stretch);
                 if (fail)
                 {
                     throw new HttpRequestException("503");
                 }
 
-                await to.WriteAsync(new byte[] { 1, 2, 3 }, ct);
+                await File.WriteAllBytesAsync(to, [1, 2, 3], ct);
             },
-            (path, ct) => Task.FromResult<double?>(12.5),
+            (path, ct) => Task.FromResult<double?>(12.06),
             dir,
             NullLogger.Instance,
             time);
+        // Cut off 843.03 s into the episode, as live clips are: 9.06 s of motion slides.
+        var plan = ClipBump().Clip! with { To = 843.03 };
         try
         {
-            Assert.Null(clips.Ready(Src)); // not fetched yet: the break goes ahead without it
-            await clips.Prefetch(Src);
-            Assert.Null(clips.Ready(Src));
+            Assert.Null(clips.Ready(plan)); // not fetched yet: the break goes ahead without it
+            await clips.Prefetch(plan);
+            Assert.Null(clips.Ready(plan));
             fail = false;
-            await clips.Prefetch(Src);
-            Assert.Equal(1, downloads); // failed 0 minutes ago: not tried again yet
+            await clips.Prefetch(plan);
+            Assert.Single(cuts); // failed 0 minutes ago: not tried again yet
 
             time.Advance(TimeSpan.FromMinutes(11));
-            await clips.Prefetch(Src);
-            var ready = clips.Ready(Src)!;
-            Assert.Equal(12.5, ready.LengthS);
+            await clips.Prefetch(plan);
+            var ready = clips.Ready(plan)!;
+            // From 2 s before the first frame shown (831.97 s, back to a 30 fps frame) to 1 s past the cut-off point.
+            var start = 24_959 / 30.0;
+            Assert.Equal(Src, cuts[^1].Src);
+            Assert.Equal(start, cuts[^1].StartS, 6);
+            Assert.Equal(844.03 - start, cuts[^1].LengthS!.Value, 6);
+            Assert.Equal((start + 12.06, start), (ready.LengthS, ready.OffsetS));
             Assert.Equal(3, new FileInfo(ready.Path).Length);
             Assert.Empty(Directory.GetFiles(dir, "*.part"));
-            Assert.Null(clips.Ready("https://archive.org/download/other/x.mp4"));
+            Assert.Null(clips.Ready(plan with { Src = "https://archive.org/download/other/x.mp4" }));
+            Assert.Null(clips.Ready(plan with { To = 500 })); // the same episode cut elsewhere is its own file
         }
         finally
         {
             Directory.Delete(dir, true);
         }
+    }
+
+    [Theory]
+    [InlineData(57_000, true)] // 57 s of motion + 2 s lead + 1 s past the cut-off: a minute exactly
+    [InlineData(57_001, false)]
+    public async Task A_stretch_over_a_minute_is_never_fetched(long motionMs, bool fetched)
+    {
+        using var dir = new TempDir();
+        var cuts = 0;
+        var clips = new BumpClips((_, _, _) => Task.FromResult(++cuts), (_, _) => Task.FromResult<double?>(60), dir.Path, NullLogger.Instance, TimeProvider.System);
+        var plan = ClipBump().Clip! with { To = 843.03 };
+
+        await clips.Prefetch(plan with { MotionEndMs = plan.StartMs + motionMs });
+
+        Assert.Equal(fetched ? 1 : 0, cuts);
     }
 
     [Fact]
@@ -256,24 +380,13 @@ public class BumpClipTests
         var dir = Directory.CreateTempSubdirectory("spelunkr-probe").FullName;
         try
         {
-            string Script(string name, string body)
-            {
-                var path = Path.Combine(dir, name);
-                File.WriteAllText(path, "#!/bin/sh\n" + body + "\n");
-                if (OperatingSystem.IsLinux())
-                {
-                    File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-                }
-                return path;
-            }
-
             // 1 MB on stderr, far past a pipe's buffer, then the length.
-            var chatty = Script("chatty", "head -c 1048576 /dev/zero >&2; echo 12.5");
+            var chatty = Script(dir, "chatty", "head -c 1048576 /dev/zero >&2; echo 12.5");
             using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             Assert.Equal(12.5, await BumpClips.ProbeAsync(chatty, "x.mp4", quick.Token));
 
             var pidFile = Path.Combine(dir, "pid");
-            var stalled = Script("stalled", $"echo $$ > {pidFile}; exec sleep 30");
+            var stalled = Script(dir, "stalled", $"echo $$ > {pidFile}; exec sleep 30");
             using var soon = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => BumpClips.ProbeAsync(stalled, "x.mp4", soon.Token));
             var pid = int.Parse(File.ReadAllText(pidFile).Trim(), CultureInfo.InvariantCulture);
