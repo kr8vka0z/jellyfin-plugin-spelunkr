@@ -3,13 +3,14 @@
 // failed on a single 429 (#77, #78). Waiting and asking again honours their limit; it does not get around it.
 // Kept apart from data.ts so extract.ts can use it without loading engine.js, the file it may be rewriting.
 
+const TRIES = 4;
 const MAX_WAIT_MS = 60_000;
 
-/** Like fetch, but on HTTP 429 waits (Retry-After seconds if given, else 5 s, 10 s, 20 s) and retries, `tries` times in all. */
-export async function politeFetch(url: string, init?: RequestInit, tries = 4, sleep = (ms: number) => Bun.sleep(ms)): Promise<Response> {
+/** Like fetch, but on HTTP 429 waits (Retry-After seconds if given, else 5 s, 10 s, 20 s; at most 60 s) and retries, 4 tries in all. */
+export async function politeFetch(url: string, init?: RequestInit, sleep = (ms: number) => Bun.sleep(ms)): Promise<Response> {
   for (let attempt = 1; ; attempt++) {
     const r = await fetch(url, init);
-    if (r.status !== 429 || attempt >= tries) return r;
+    if (r.status !== 429 || attempt >= TRIES) return r;
     const after = Number(r.headers.get("retry-after"));
     await sleep(Math.min(Number.isFinite(after) && after > 0 ? after * 1000 : 5000 * 2 ** (attempt - 1), MAX_WAIT_MS));
   }

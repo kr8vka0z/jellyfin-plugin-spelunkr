@@ -15,20 +15,35 @@ function serve(...statuses: [number, Record<string, string>?][]) {
   return () => i;
 }
 
+async function run(waits: number[]) {
+  return politeFetch("https://x/", undefined, async (ms) => void waits.push(ms));
+}
+
 test("waits out 429s (Retry-After first, then doubling) and returns the success", async () => {
   const calls = serve([429, { "retry-after": "2" }], [429], [200]);
   const waits: number[] = [];
-  const r = await politeFetch("https://x/", undefined, 4, async (ms) => void waits.push(ms));
-  expect(r.status).toBe(200);
+  expect((await run(waits)).status).toBe(200);
   expect(calls()).toBe(3);
   expect(waits).toEqual([2000, 10000]);
 });
 
-test("gives up after `tries` and hands back the 429; other errors are not retried", async () => {
-  let calls = serve([429]);
-  expect((await politeFetch("https://x/", undefined, 3, async () => {})).status).toBe(429);
-  expect(calls()).toBe(3);
-  calls = serve([404]);
-  expect((await politeFetch("https://x/", undefined, 3, async () => {})).status).toBe(404);
+test("gives up after 4 tries (5 s, 10 s, 20 s waits) and hands back the 429", async () => {
+  const calls = serve([429]);
+  const waits: number[] = [];
+  expect((await run(waits)).status).toBe(429);
+  expect(calls()).toBe(4);
+  expect(waits).toEqual([5000, 10000, 20000]);
+});
+
+test("caps a long Retry-After at 60 s", async () => {
+  serve([429, { "retry-after": "600" }], [200]);
+  const waits: number[] = [];
+  await run(waits);
+  expect(waits).toEqual([60000]);
+});
+
+test("does not retry other errors", async () => {
+  const calls = serve([404]);
+  expect((await run([])).status).toBe(404);
   expect(calls()).toBe(1);
 });
