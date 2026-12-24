@@ -8,12 +8,12 @@
     "category": "Live TV",
     "versions": [
       {
-        "version": "0.6.2.22",
-        "changelog": "https://github.com/kr8vka0z/jellyfin-plugin-spelunkr/commit/f51d94debd9b6e8fd5344b12c8c114da1d965d50",
+        "version": "0.7.0.23",
+        "changelog": "https://github.com/kr8vka0z/jellyfin-plugin-spelunkr/commit/b278d3f20f7fe160cbdc74f212704e807edf7fc6",
         "targetAbi": "12.3.0.0",
-        "sourceUrl": "https://github.com/kr8vka0z/jellyfin-plugin-spelunkr/releases/download/v0.6.2-dev.22/jellyfin-plugin-spelunkr_0.6.2.22.zip",
-        "checksum": "fa7f0000fcf82fc5d86b43b329d87e26",
-        "timestamp": "2026-12-03T01:43:42Z"
+        "sourceUrl": "https://github.com/kr8vka0z/jellyfin-plugin-spelunkr/releases/download/v0.7.0-dev.23/jellyfin-plugin-spelunkr_0.7.0.23.zip",
+        "checksum": "aaf9305387c3a8187f1c2b38d9a76674",
+        "timestamp": "2026-12-24T20:17:15Z"
       }
     ]
   }
