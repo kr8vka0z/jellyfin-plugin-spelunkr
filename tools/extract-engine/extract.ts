@@ -12,6 +12,7 @@
 // bundle, adjust the regex, re-run. The exported names are stable aliases, so schedule.js never changes for a rename.
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { politeFetch } from "../oracle/polite-fetch.ts";
 
 const args = process.argv.slice(2);
 const opt = (name: string) => {
@@ -27,7 +28,7 @@ function fail(msg: string): never {
 }
 
 async function fetchText(url: string) {
-  const r = await fetch(url);
+  const r = await politeFetch(url);
   if (!r.ok) fail(`GET ${url} -> HTTP ${r.status}`);
   return r.text();
 }
