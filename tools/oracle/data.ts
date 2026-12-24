@@ -3,6 +3,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { addChannelVersion, createChannel } from "../../Jellyfin.Plugin.Spelunkr/Schedule/schedule.js";
+import { politeFetch } from "./polite-fetch.ts";
 
 export const BUCKET = "https://data.spelunkr.tv/";
 
@@ -32,7 +33,7 @@ export async function readText(path: string, dataDir?: string, saveDir?: string)
   if (dataDir) text = await Bun.file(inside(dataDir, path)).text();
   else {
     // Since 2026-11-06 the data host answers 403 to any request that does not name spelunkr.tv as its Referer.
-    const r = await fetch(BUCKET + path, { headers: { Referer: "https://spelunkr.tv/" } });
+    const r = await politeFetch(BUCKET + path, { headers: { Referer: "https://spelunkr.tv/" } });
     if (!r.ok) throw new Error(`GET ${BUCKET + path} -> HTTP ${r.status}`);
     text = await r.text();
   }
