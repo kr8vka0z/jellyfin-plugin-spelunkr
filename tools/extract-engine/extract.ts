@@ -7,7 +7,7 @@
 // means a change on their side is fixed by re-running this script, not by re-deriving the algorithm.
 //
 // ponytail: the anchors below are regexes over minified code. They lean on values and string literals that
-// survive a rebuild (2500/1500/55 slide timing, "channelId", archive.org URL, "engine:e.engine"), but a rebuild
+// survive a rebuild (2500/1500/55 slide timing, "channelId", archive.org URL, "e.bumps||[]"), but a rebuild
 // that renames locals or reorders code can still break a match. That failure is loud on purpose: re-read the
 // bundle, adjust the regex, re-run. The exported names are stable aliases, so schedule.js never changes for a rename.
 import { writeFileSync } from "node:fs";
@@ -63,20 +63,32 @@ function once(label: string, re: RegExp, text = src): RegExpExecArray {
 // looks after the first four.
 const start1 = once("bump-clip looks", /const (?:[\w$]+=\[[^\]]*\],)*([\w$]+)=\["flash","duotone","zoom","duozoom"[,\]]/);
 const timing = once("slide-timing constants", /(?<=const |,)[\w$]+=2500,[\w$]+=1500,[\w$]+=55,([\w$]+)=300,[\w$]+=2e3,([\w$]+)=3500,([\w$]+)=1e3,/);
+// Since the 2026-12-27 build the audio picker reads a table of playable windows per music track (and helpers around it)
+// that sits just before the looks list, so when that table is there the cut starts at it instead.
+const windows = [...src.matchAll(/const [\w$]+="https:\/\/archive\.org\/download\/",[\w$]+=\{/g)];
+if (windows.length > 1) fail(`anchor "audio windows" matched ${windows.length} times (want 0 or 1)`);
+const cutFrom = Math.min(windows[0]?.index ?? Infinity, start1.index);
 const walker = once("schedule walker", /function\*([\w$]+)\(e,t\)\{let n=t;for\(;;\)\{const r=([\w$]+)\(e,n\);yield r,n=r\.endMs\}\}/);
 // Slice 2: archive.org download URL.
 const url = once("archive.org url", /function ([\w$]+)\(e,t\)\{return`https:\/\/archive\.org\/download\/\$\{e\}\/\$\{encodeURIComponent\(t\)\}`\}/);
 // Slice 3: manifest + platform + lineup pointer -> version object. Since the 2026-11-17 build the bundler lowers `??`
 // to a temp, so the body may open with `var i;`.
 const build = once("version builder", /function ([\w$]+)\(e,t,n\)\{(?:var [\w$]+;)?const r=e\.bumps\|\|\[\],s=\(t==null\?void 0:t\.bumps\)\|\|\[\];/);
-const buildEnd = src.indexOf("engine:e.engine}}", build.index);
-if (buildEnd < 0) fail(`version builder end "engine:e.engine}}" not found`);
+// It ends at its matching `}`: the 2026-12-27 build added fields after `engine:e.engine`, so that text no longer
+// marks the end. ponytail: braces are counted without skipping strings; the builder has no braces inside strings,
+// and the `engine:e.engine` check below stops a cut that ends early.
+let buildEnd = build.index + build[0].indexOf("{");
+for (let depth = 0; buildEnd < src.length; buildEnd++) {
+  if (src[buildEnd] === "{") depth++;
+  else if (src[buildEnd] === "}" && --depth === 0) break;
+}
+if (!src.slice(build.index, buildEnd).includes("engine:e.engine")) fail(`version builder has no "engine:e.engine" before its end`);
 
 const end1 = walker.index + walker[0].length;
 if (!(start1.index < timing.index && timing.index < end1)) fail("bump-clip looks, timing constants and walker are out of order; bundle layout changed");
-const slice1 = src.slice(start1.index, end1);
+const slice1 = src.slice(cutFrom, end1);
 const slice2 = url[0];
-const slice3 = src.slice(build.index, buildEnd + "engine:e.engine}}".length);
+const slice3 = src.slice(build.index, buildEnd + 1);
 
 // Names the glue needs, looked up inside slice 1 so they refer to the code we actually cut.
 const inSlice1 = (label: string, re: RegExp) => once(label, re, slice1);
