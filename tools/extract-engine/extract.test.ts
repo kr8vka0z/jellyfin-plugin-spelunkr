@@ -83,3 +83,30 @@ test("an anchor inside the cut that matches twice stops the extractor", () => {
   expect(run.exitCode).toBe(1);
   expect(run.stderr.toString()).toContain('anchor "clip of a bump" matched 2 times');
 });
+
+// The 2026-12-27 build added a spread after `engine:e.engine`, so the builder no longer ends in `engine:e.engine}}`.
+test("incident-2026-12-27-bump-level: the version builder is cut to its matching brace", () => {
+  const dir = mkdtempSync(join(tmpdir(), "extract-test-"));
+  const tail = "return{engine:e.engine,...e.bumpLevel?{bumpLevel:e.bumpLevel}:{}}}";
+  writeFileSync(join(dir, "bundle.js"), bundle.replace("return{engine:e.engine}}", tail) + "function $n(){return{}}");
+  const out = join(dir, "engine.js");
+  const run = Bun.spawnSync(["bun", join(import.meta.dir, "extract.ts"), "--bundle", join(dir, "bundle.js"), "--out", out]);
+  expect(run.exitCode).toBe(0);
+  const engine = readFileSync(out, "utf8");
+  expect(engine).toContain(tail + ";\n");
+  expect(engine).not.toContain("$n");
+});
+
+// The 2026-12-27 build's audio picker calls helpers next to a table of track windows that sat before the cut
+// ("ReferenceError: _y is not defined"). The cut must start at that table when it is there.
+test("incident-2026-12-27-audio-windows: the cut starts at the track-window table", () => {
+  const dir = mkdtempSync(join(tmpdir(), "extract-test-"));
+  const table = 'const G$="https://archive.org/download/",Y$={"a.mp3":[0,57]};function _$(e){return Y$[e]}';
+  writeFileSync(join(dir, "bundle.js"), bundle.replace("const L$=", table + "const L$="));
+  const out = join(dir, "engine.js");
+  const run = Bun.spawnSync(["bun", join(import.meta.dir, "extract.ts"), "--bundle", join(dir, "bundle.js"), "--out", out]);
+  expect(run.exitCode).toBe(0);
+  const engine = readFileSync(out, "utf8");
+  expect(engine).toContain("\n" + table + "const L$=");
+  expect(engine).not.toContain("x$");
+});
