@@ -20,7 +20,8 @@ import { fitReport, groupProblems, lineupProblems, offered } from "./rules.ts";
 import { goneFromArchive } from "./gone.ts";
 
 // Engine versions the embedded engine.js was extracted from and verified against.
-const SUPPORTED_ENGINES = [5];
+// 6 (2026-12-28) only changes how audio-overlay channels pick songs; the plugin doesn't offer those channels.
+const SUPPORTED_ENGINES = [5, 6];
 const LIVE_TOLERANCE_S = 10;
 
 const args = process.argv.slice(2);
