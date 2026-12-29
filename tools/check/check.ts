@@ -3,7 +3,7 @@
 // Four checks, each reported separately, exit 1 if any fails:
 //   data:    every lineup channel's own fields have the types the plugin reads, and the manifests, platform and
 //            details files of every channel the plugin offers (or just --channel) still have every field it reads
-//   engine:  lineup "engine" is still a number the embedded engine.js supports
+//   engine:  every manifest's "engine" is still a number the embedded engine.js supports
 //   extract: the engine can still be cut from the live spelunkr.tv bundle. Different code is only a note, not a
 //            failure: every alarm so far was a rebuild with the schedule unchanged, and "live" decides that
 //   live:    for every channel (or just --channel), a headless browser on spelunkr.tv/<channel> plays the same
@@ -144,7 +144,9 @@ await check("data", async () => {
 
 // --- engine -----------------------------------------------------------------------------------------------
 await check("engine", async () => {
-  const seen = new Set([lineup?.engine, ...[...manifests.values()].flat().map((m) => JSON.parse(m.text).engine)]);
+  // Manifests only, like the site (it reloads for a manifest engine above its own and never reads the lineup's:
+  // 2026-12-29 the lineup said 7 while every manifest and the site's code stayed at 5 and 6, #85).
+  const seen = new Set([...manifests.values()].flat().map((m) => JSON.parse(m.text).engine));
   const bad = [...seen].filter((e) => !SUPPORTED_ENGINES.includes(e));
   if (bad.length) throw new Error(`Spelunkr now reports engine ${bad.join(", ")}; the embedded engine.js was verified for ${SUPPORTED_ENGINES.join(", ")}`);
   return `engine ${[...seen].join(", ")}`;
