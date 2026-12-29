@@ -61,7 +61,6 @@ const DRAWN: Record<string, unknown[]> = { look: ["flash", "duotone", "zoom", "d
 await check("data", async () => {
   lineup = JSON.parse(await readText("lineup.json"));
   expect("lineup", lineup, "audioBase", "string");
-  expect("lineup", lineup, "engine", "number");
   expect("lineup", lineup, "channels", "array");
   // Every channel, offered or not: the plugin reads the whole lineup at once.
   problems.push(...lineupProblems(Array.isArray(lineup.channels) ? lineup.channels : []));
@@ -147,6 +146,7 @@ await check("engine", async () => {
   // Manifests only, like the site (it reloads for a manifest engine above its own and never reads the lineup's:
   // 2026-12-29 the lineup said 7 while every manifest and the site's code stayed at 5 and 6, #85).
   const seen = new Set([...manifests.values()].flat().map((m) => JSON.parse(m.text).engine));
+  if (!seen.size) throw new Error("no manifests loaded");
   const bad = [...seen].filter((e) => !SUPPORTED_ENGINES.includes(e));
   if (bad.length) throw new Error(`Spelunkr now reports engine ${bad.join(", ")}; the embedded engine.js was verified for ${SUPPORTED_ENGINES.join(", ")}`);
   return `engine ${[...seen].join(", ")}`;
