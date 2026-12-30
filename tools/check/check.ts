@@ -21,7 +21,8 @@ import { goneFromArchive } from "./gone.ts";
 
 // Engine versions the embedded engine.js was extracted from and verified against.
 // 6 (2026-12-28) only changes how audio-overlay channels pick songs; the plugin doesn't offer those channels.
-const SUPPORTED_ENGINES = [5, 6];
+// 7 (2026-12-30) plans ad breaks in pairs (`ads.pairMs`); the engine still hands out one ad segment at a time.
+const SUPPORTED_ENGINES = [5, 6, 7];
 const LIVE_TOLERANCE_S = 10;
 
 const args = process.argv.slice(2);
